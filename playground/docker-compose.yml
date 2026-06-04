@@ -1,0 +1,65 @@
+# ---------------------------------------------------------------------------
+# Scrapling Testing Playground — service orchestration
+#
+#   backend   FastAPI + Scrapling          → http://localhost:8000  (REST/WS + /docs)
+#   frontend  Reflex UI                     → http://localhost:3000
+#             (Reflex's own event backend   → host :8001 → container :8000)
+#
+# Bring up with:  docker compose up --build
+# ---------------------------------------------------------------------------
+name: scrapling-playground
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.backend
+    image: scrapling-playground-backend:latest
+    container_name: scrapling-playground-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      PLAYGROUND_LOG_LEVEL: ${PLAYGROUND_LOG_LEVEL:-INFO}
+      PLAYGROUND_DEBUG: ${PLAYGROUND_DEBUG:-false}
+      PLAYGROUND_CORS_ORIGINS: '["*"]'
+      PLAYGROUND_MAX_BENCHMARK_RUNS: ${PLAYGROUND_MAX_BENCHMARK_RUNS:-25}
+      # Optional default proxy passed through to Scrapling (see .env.example).
+      PLAYGROUND_DEFAULT_PROXY: ${PLAYGROUND_DEFAULT_PROXY:-}
+    networks:
+      - playground-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Browser fetchers (Chromium) need extra shared memory.
+    shm_size: "1gb"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.frontend
+    image: scrapling-playground-frontend:latest
+    container_name: scrapling-playground-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"   # Reflex frontend (Next.js)
+      - "8001:8000"   # Reflex event/state backend (browser-facing)
+    environment:
+      # Server-side: how the Reflex backend reaches FastAPI over the bridge.
+      BACKEND_URL: http://backend:8000
+      # Browser-side: where the browser reaches Reflex's own event backend.
+      API_URL: ${API_URL:-http://localhost:8001}
+      FRONTEND_PORT: "3000"
+      BACKEND_PORT: "8000"
+    networks:
+      - playground-net
+
+networks:
+  playground-net:
+    driver: bridge

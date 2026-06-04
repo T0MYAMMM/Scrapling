@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# Scrapling Testing Playground — Backend (FastAPI + Scrapling)
+# Includes Chromium + system deps so the dynamic/stealthy fetchers work.
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim-trixie AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+# OS packages needed to build/run some wheels (curl_cffi, lxml) and browsers.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python deps first for better layer caching.
+COPY requirements.txt ./
+RUN pip install --upgrade pip && pip install -r requirements.txt
+
+# Install Chromium + OS-level browser dependencies for the browser fetchers.
+# `scrapling install` provisions Playwright/patchright browsers and fingerprint
+# data; fall back to a plain Playwright install if the CLI shape changes.
+RUN playwright install-deps chromium \
+    && (scrapling install || playwright install chromium)
+
+# Application source.
+COPY app ./app
+
+EXPOSE 8000
+
+# Healthcheck hits the liveness endpoint.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://localhost:8000/api/health || exit 1
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
